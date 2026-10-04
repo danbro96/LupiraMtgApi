@@ -31,7 +31,7 @@ there).
 | OCR | external vision service over HTTP (e.g. a Florence-2 OCR endpoint) |
 | API docs | Microsoft.AspNetCore.OpenApi 10 + Scalar.AspNetCore 2.16 |
 | Scheduling | Cronos 0.13 (cron-driven sync) |
-| Telemetry | OpenTelemetry 1.16 (OTLP exporter, opt-in) |
+| Telemetry | OpenTelemetry via Lupira.Hosting.Observability (OTLP exporter; endpoint required outside Development) |
 | Tests | xUnit |
 
 Both Marten and EF Core share **one Postgres database**, separated by schema (see
@@ -139,7 +139,7 @@ ASP.NET `__` (double-underscore) convention for nested keys (e.g. `S3__Bucket`).
 | `Scan__Scoring__*` | see `appsettings.json` | Recognition scoring weights, cutoffs and confidence thresholds (production-sane defaults) |
 | `ScryfallSync__CronSchedule` | `0 4 * * *` | Cron schedule for the nightly catalog sync |
 | `RateLimit__RequestsPerMinute` | `120` | Per-caller token-bucket limit (keyed by `sub`, else IP) |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(unset)* | OTLP endpoint; OpenTelemetry export is a no-op when unset |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — *(required outside Development)* | OTLP endpoint; startup fails without it outside Development |
 
 ## Database & schema
 

@@ -1,14 +1,16 @@
+# syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 # Copy Directory.Build.props (shared props + analyzers) and every csproj before restore so the
 # host's `dotnet restore` resolves the four context libraries it references transitively.
-COPY Directory.Build.props ./
+COPY nuget.config Directory.Build.props ./
 COPY src/LupiraMtgApi.Pricing/LupiraMtgApi.Pricing.csproj src/LupiraMtgApi.Pricing/
 COPY src/LupiraMtgApi.Catalog/LupiraMtgApi.Catalog.csproj src/LupiraMtgApi.Catalog/
 COPY src/LupiraMtgApi.Recognition/LupiraMtgApi.Recognition.csproj src/LupiraMtgApi.Recognition/
 COPY src/LupiraMtgApi.Collections/LupiraMtgApi.Collections.csproj src/LupiraMtgApi.Collections/
 COPY src/LupiraMtgApi/LupiraMtgApi.csproj src/LupiraMtgApi/
-RUN dotnet restore src/LupiraMtgApi/LupiraMtgApi.csproj
+RUN --mount=type=secret,id=packages_token,env=PACKAGES_TOKEN dotnet restore src/LupiraMtgApi/LupiraMtgApi.csproj
+COPY .editorconfig ./
 COPY src/ src/
 RUN dotnet publish src/LupiraMtgApi/LupiraMtgApi.csproj -c Release -o /out --no-restore
 

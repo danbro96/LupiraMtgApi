@@ -1,8 +1,11 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using JasperFx;
+using Lupira.Depz;
+using Lupira.Hosting.Defaults;
+using Lupira.Hosting.Health;
+using Lupira.Hosting.Observability;
+using Lupira.Hosting.Problems;
 using LupiraMtgApi.Catalog.Data;
 using LupiraMtgApi.Catalog.Infrastructure.Storage;
 using LupiraMtgApi.Collections.Data;
@@ -16,7 +19,6 @@ using LupiraMtgApi.Endpoints.Scans;
 using LupiraMtgApi.Endpoints.Selections;
 using LupiraMtgApi.Endpoints.Sets;
 using LupiraMtgApi.Handlers;
-using LupiraMtgApi.Http;
 using LupiraMtgApi.Pricing.Data;
 using LupiraMtgApi.Recognition.Data;
 using LupiraMtgApi.Recognition.Infrastructure.Ocr;
@@ -24,12 +26,9 @@ using LupiraMtgApi.Workers;
 using Marten;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
-using OpenTelemetry.Logs;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 using Scalar.AspNetCore;
 using Weasel.Core;
 
@@ -97,7 +96,7 @@ builder.Services.AddDbContext<PricingDbContext>(opts =>
 });
 
 // Liveness (/livez) + readiness (/readyz, pings Postgres) probes.
-builder.Services.AddAppHealthChecks();
+builder.Services.AddLupiraHealth().AddReadyCheck<MartenHealthCheck>("postgres");
 
 // The three bounded contexts — each registers its own Application + Infrastructure services.
 builder.Services.AddCatalog(builder.Configuration);
@@ -106,16 +105,16 @@ builder.Services.AddCollections();
 builder.Services.AddPricing(builder.Configuration);
 
 // Non-gating dependency probe (/depz): edges derive from the same config the contexts bind.
-builder.Services.Configure<DepzOptions>(builder.Configuration.GetSection(DepzOptions.SectionName));
-var depzOpts = builder.Configuration.GetSection(DepzOptions.SectionName).Get<DepzOptions>() ?? new DepzOptions();
-builder.Services.AddSingleton(DependencyTargets.From(
+builder.Services.AddLupiraDepz(o =>
+{
+    builder.Configuration.GetSection(DepzOptions.SectionName).Bind(o);
+    o.ServiceName = "lupira-mtg-api";
+    o.MeterName = "LupiraMtgApi.Depz";
+    o.MetricPrefix = "mtg";
+});
+builder.Services.AddLupiraDepzTargets(DependencyTargets.From(
     builder.Configuration.GetSection("Florence").Get<FlorenceOcrOptions>() ?? new FlorenceOcrOptions(),
     builder.Configuration.GetSection("S3").Get<S3ImageStoreOptions>() ?? new S3ImageStoreOptions()));
-builder.Services.AddSingleton<DependencyReportCache>();
-builder.Services.AddSingleton<DependencyProbe>();
-builder.Services.AddHttpClient(DependencyProbe.ProbeClientName, c => c.Timeout = depzOpts.ProbeTimeout);
-if (depzOpts.Enabled)
-    builder.Services.AddHostedService<DependencyPollWorker>();
 
 // Cross-context Scryfall sync orchestration lives in the host (it writes Catalog data + images and
 // rebuilds Recognition's indexes, so it sits above both contexts).
@@ -137,9 +136,7 @@ builder.Services.AddScoped<MyCardsHandler>();
 builder.Services.AddScoped<MeHandler>();
 builder.Services.AddScoped<AdminSyncHandler>();
 
-builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
-    ctx.ProblemDetails.Extensions["traceId"] = Activity.Current?.Id ?? ctx.HttpContext.TraceIdentifier);
-builder.Services.AddExceptionHandler<ProblemExceptionHandler>();
+builder.Services.AddLupiraProblems();
 
 builder.Services.AddOpenApi("v1", options =>
 {
@@ -277,47 +274,16 @@ if (allowedOrigins.Length > 0)
         p.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 }
 
-builder.Services.Configure<Microsoft.AspNetCore.Http.Json.JsonOptions>(o =>
+builder.AddLupiraDefaults(o =>
 {
-    o.SerializerOptions.PropertyNameCaseInsensitive = true;
-    o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
-    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    o.CaseInsensitiveProperties = true;
+    o.ForwardedHeaders = ForwardedHeaders.None;
+    o.StatusCodePagesExcludedPrefixes = [];
 });
 
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 4_000_000);
 
-var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
-if (!string.IsNullOrWhiteSpace(otlpEndpoint))
-{
-    builder.Services.AddOpenTelemetry()
-        .ConfigureResource(r => r.AddService(
-            serviceName: "lupira-mtg-api",
-            serviceVersion: typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0"))
-        .WithTracing(t => t
-            .AddSource("LupiraMtgApi.*")
-            .AddAspNetCoreInstrumentation(o =>
-            {
-                o.RecordException = true;
-                // Health probes are polled constantly by docker + devops-monitor; their spans add nothing.
-                o.Filter = ctx => ctx.Request.Path != "/livez" && ctx.Request.Path != "/readyz"
-                    && ctx.Request.Path != "/depz";
-            })
-            .AddHttpClientInstrumentation()
-            .AddOtlpExporter())
-        .WithMetrics(m => m
-            .AddMeter("LupiraMtgApi.*")
-            .AddAspNetCoreInstrumentation()
-            .AddHttpClientInstrumentation()
-            .AddRuntimeInstrumentation()
-            .AddOtlpExporter());
-
-    builder.Logging.AddOpenTelemetry(o =>
-    {
-        o.IncludeFormattedMessage = true;
-        o.IncludeScopes = true;
-        o.AddOtlpExporter();
-    });
-}
+builder.AddLupiraTelemetry("lupira-mtg-api");
 
 var app = builder.Build();
 
@@ -346,10 +312,8 @@ if (!isOpenApiBuild && app.Environment.IsDevelopment())
 }
 
 if (allowedOrigins.Length > 0) app.UseCors();
+app.UseLupiraDefaults();
 app.UseExceptionHandler();
-// Fills the empty body of a bare 4xx (auth challenges, TypedResults.NotFound) with
-// ProblemDetails, so the spec's promise holds.
-app.UseStatusCodePages();
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -365,7 +329,7 @@ app.MapGet("/", () => TypedResults.Redirect("/scalar"))
    .ExcludeFromDescription()
    .AllowAnonymous();
 
-app.MapAppHealthChecks(app.Environment);
+app.MapLupiraHealth();
 app.MapDepz();
 
 app.MapWhoAmI().RequireAuthorization();

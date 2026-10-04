@@ -1,3 +1,4 @@
+using Lupira.Depz;
 using LupiraMtgApi.Catalog.Infrastructure.Storage;
 using LupiraMtgApi.Recognition.Infrastructure.Ocr;
 
@@ -15,7 +16,7 @@ public static class DependencyTargets
             Name = "florence-api",
             BaseUrl = florence.Url,
             ProbePath = "options",
-            ApiKey = string.IsNullOrWhiteSpace(florence.ApiKey) ? null : florence.ApiKey,
+            Credential = string.IsNullOrWhiteSpace(florence.ApiKey) ? null : StaticHeaderProbeCredential.ApiKey(florence.ApiKey),
         },
         new DependencyTarget
         {

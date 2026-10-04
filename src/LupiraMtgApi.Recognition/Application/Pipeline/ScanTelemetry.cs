@@ -4,10 +4,10 @@ using System.Diagnostics.Metrics;
 namespace LupiraMtgApi.Recognition.Application.Pipeline;
 
 /// <summary>
-/// Shared OpenTelemetry sources for the scan pipeline. ActivitySource picked up by
-/// the global <c>AddSource("LupiraMtgApi.*")</c> in Program.cs; Meter picked up by
-/// <c>AddMeter("LupiraMtgApi.*")</c>. All step instruments live here so we don't
-/// scatter `new ActivitySource(...)` declarations across 11 files.
+/// Shared OpenTelemetry sources for the scan pipeline. ActivitySource and Meter are
+/// picked up by the <c>LupiraMtgApi.*</c> wildcard of <c>AddLupiraTelemetry</c>. All
+/// step instruments live here so we don't scatter `new ActivitySource(...)`
+/// declarations across 11 files.
 /// </summary>
 internal static class ScanTelemetry
 {
