@@ -1,16 +1,17 @@
-using System.Globalization;
 using System.Threading.RateLimiting;
 using JasperFx;
+using Lupira.Auth.Jwt;
 using Lupira.Depz;
 using Lupira.Hosting.Defaults;
 using Lupira.Hosting.Health;
 using Lupira.Hosting.Observability;
+using Lupira.Hosting.OpenApi;
 using Lupira.Hosting.Problems;
+using Lupira.Postgres.Health;
 using LupiraMtgApi.Catalog.Data;
 using LupiraMtgApi.Catalog.Infrastructure.Storage;
 using LupiraMtgApi.Collections.Data;
 using LupiraMtgApi.Dependencies;
-using LupiraMtgApi.Endpoints;
 using LupiraMtgApi.Endpoints.Admin;
 using LupiraMtgApi.Endpoints.Cards;
 using LupiraMtgApi.Endpoints.Collections;
@@ -24,12 +25,8 @@ using LupiraMtgApi.Recognition.Data;
 using LupiraMtgApi.Recognition.Infrastructure.Ocr;
 using LupiraMtgApi.Workers;
 using Marten;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.OpenApi;
-using Scalar.AspNetCore;
 using Weasel.Core;
 
 // `dotnet-getdocument` (Microsoft.Extensions.ApiDescription.Server's build-time
@@ -96,7 +93,7 @@ builder.Services.AddDbContext<PricingDbContext>(opts =>
 });
 
 // Liveness (/livez) + readiness (/readyz, pings Postgres) probes.
-builder.Services.AddLupiraHealth().AddReadyCheck<MartenHealthCheck>("postgres");
+builder.Services.AddLupiraHealth().AddReadyCheck<DatabaseReadyCheck>("postgres");
 
 // The three bounded contexts — each registers its own Application + Infrastructure services.
 builder.Services.AddCatalog(builder.Configuration);
@@ -138,113 +135,27 @@ builder.Services.AddScoped<AdminSyncHandler>();
 
 builder.Services.AddLupiraProblems();
 
-builder.Services.AddOpenApi("v1", options =>
+builder.Services.AddOpenApi("v1", options => options.AddLupiraConventions(o =>
 {
-    options.AddDocumentTransformer((document, context, _) =>
-    {
-        document.Info = new()
-        {
-            Title = "Lupira MTG API",
-            Version = "v1",
-            Description =
-                "Backend for the Lupira MTG mobile app — Magic: The Gathering card metadata, " +
-                "scan-based recognition, and per-user collection management. " +
-                "Authenticate with a Bearer token issued by Authentik (OIDC).",
-        };
-        document.Components ??= new();
-        document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
-        document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
-        {
-            Type = SecuritySchemeType.Http,
-            Scheme = "bearer",
-            BearerFormat = "JWT",
-            Description =
-                "Authentik OIDC access token (authorization-code + PKCE, public client `lupira-mtg`). " +
-                "Send as `Authorization: Bearer <jwt>`.",
-        };
-        document.Components.Schemas ??= new Dictionary<string, IOpenApiSchema>();
-        document.Components.Schemas["ProblemDetails"] = ProblemDetailsSchema();
-        return Task.CompletedTask;
-    });
-    options.AddOperationTransformer((operation, context, _) =>
-    {
-        var endpointMetadata = context.Description.ActionDescriptor.EndpointMetadata;
-        var requiresAuth = endpointMetadata.OfType<IAuthorizeData>().Any()
-                        && !endpointMetadata.OfType<IAllowAnonymous>().Any();
-        if (requiresAuth)
-        {
-            operation.Security ??= new List<OpenApiSecurityRequirement>();
-            operation.Security.Add(new OpenApiSecurityRequirement
-            {
-                [new OpenApiSecuritySchemeReference("Bearer", context.Document)] = new List<string>(),
-            });
-            AddProblem(operation, context.Document, StatusCodes.Status401Unauthorized, "Unauthorized");
-        }
+    o.Title = "Lupira MTG API";
+    o.Description =
+        "Backend for the Lupira MTG mobile app — Magic: The Gathering card metadata, " +
+        "scan-based recognition, and per-user collection management. " +
+        "Authenticate with a Bearer token issued by Authentik (OIDC).";
+    o.Security = ApiSecurity.Bearer(
+        "Authentik OIDC access token (authorization-code + PKCE, public client `lupira-mtg`). " +
+        "Send as `Authorization: Bearer <jwt>`.");
+}));
 
-        // The cross-cutting code no endpoint declares — ProblemExceptionHandler produces it.
-
-        AddProblem(operation, context.Document, StatusCodes.Status500InternalServerError, "Internal server error");
-
-        // Bodyless 4xx/5xx come from the non-generic arms of the typed-result unions (NotFound,
-
-        // UnauthorizedHttpResult). UseStatusCodePages fills them at runtime, so declare the shape.
-
-        foreach (var code in operation.Responses?.Keys.ToList() ?? [])
-        {
-            if (code.Length != 3 || code[0] is not ('4' or '5')) continue;
-
-            var existing = operation.Responses![code];
-
-            if (existing.Content is { Count: > 0 }) continue;
-
-            operation.Responses[code] = new OpenApiResponse
-            { Description = existing.Description, Content = ProblemContent(context.Document) };
-        }
-
-        return Task.CompletedTask;
-    });
+builder.AddLupiraJwt(o =>
+{
+    o.SectionName = "Auth";
+    o.Validation = JwtValidationProfile.RawClaims;
+    o.RelaxHttpsMetadataInDevelopment = false;
+    o.McpChallenge = false;
+    o.RequireConfig = OidcConfigRequirement.None;
+    o.DevScheme = null;
 });
-
-// Every error response carries the same shape, so a generated client types its error once instead of
-// falling back to `void`.
-static Dictionary<string, OpenApiMediaType> ProblemContent(OpenApiDocument document) =>
-    new() { ["application/problem+json"] = new() { Schema = new OpenApiSchemaReference("ProblemDetails", document) } };
-
-static void AddProblem(OpenApiOperation operation, OpenApiDocument document, int status, string description)
-{
-    var code = status.ToString(CultureInfo.InvariantCulture);
-    operation.Responses ??= [];
-    if (operation.Responses.ContainsKey(code)) return;
-    operation.Responses[code] = new OpenApiResponse { Description = description, Content = ProblemContent(document) };
-}
-
-// RFC 9457. Declared here because nothing returns the CLR type directly, so the generator never emits it.
-static OpenApiSchema ProblemDetailsSchema() => new()
-{
-    Type = JsonSchemaType.Object,
-    Description = "RFC 9457 problem details.",
-    Properties = new Dictionary<string, IOpenApiSchema>
-    {
-        ["type"] = new OpenApiSchema { Type = JsonSchemaType.String | JsonSchemaType.Null },
-        ["title"] = new OpenApiSchema { Type = JsonSchemaType.String | JsonSchemaType.Null },
-        ["status"] = new OpenApiSchema { Type = JsonSchemaType.Integer | JsonSchemaType.Null, Format = "int32" },
-        ["detail"] = new OpenApiSchema { Type = JsonSchemaType.String | JsonSchemaType.Null },
-        ["instance"] = new OpenApiSchema { Type = JsonSchemaType.String | JsonSchemaType.Null },
-        ["traceId"] = new OpenApiSchema { Type = JsonSchemaType.String | JsonSchemaType.Null },
-    },
-};
-
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        // Authority (Authentik issuer) + Audience (the `lupira-mtg` client id) come from config;
-        // OIDC discovery off the Authority fetches the JWKS, so tokens are validated by
-        // signature/issuer/audience/lifetime out of the box.
-        builder.Configuration.GetSection("Auth").Bind(options);
-        // Keep the raw `sub`/`groups` claim names instead of remapping them to the legacy SOAP URIs.
-        options.MapInboundClaims = false;
-    });
 builder.Services.AddAuthorization();
 
 builder.Services.AddRateLimiter(o =>
@@ -319,15 +230,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
-app.MapScalarApiReference("/scalar", o => o
-        .WithTitle("Lupira MTG API")
-        .WithTheme(ScalarTheme.BluePlanet))
-    .AllowAnonymous();
-
-app.MapGet("/", () => TypedResults.Redirect("/scalar"))
-   .ExcludeFromDescription()
-   .AllowAnonymous();
+app.MapLupiraOpenApi(o => o.Title = "Lupira MTG API");
 
 app.MapLupiraHealth();
 app.MapDepz();
