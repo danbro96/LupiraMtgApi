@@ -25,30 +25,30 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
-    <PackageReference Include="Microsoft.OpenApi" Version="2.12.2" />
-    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" Version="10.0.12">
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
+    <PackageReference Include="Microsoft.OpenApi" Version="3.11.1" />
+    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" Version="11.0.0">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Scalar.AspNetCore" Version="2.17.13" />
+    <PackageReference Include="Scalar.AspNetCore" Version="3.4.3" />
 
-    <PackageReference Include="Lupira.Auth.Jwt" Version="0.1.0" />
-    <PackageReference Include="Lupira.Depz" Version="0.1.1" />
-    <PackageReference Include="Lupira.Hosting.Defaults" Version="0.1.0" />
-    <PackageReference Include="Lupira.Hosting.Health" Version="0.1.0" />
-    <PackageReference Include="Lupira.Hosting.Observability" Version="0.1.1" />
-    <PackageReference Include="Lupira.Hosting.OpenApi" Version="0.1.0" />
-    <PackageReference Include="Lupira.Hosting.Problems" Version="0.1.0" />
-    <PackageReference Include="Lupira.Postgres.Health" Version="0.1.0" />
+    <PackageReference Include="Lupira.Auth.Jwt" Version="0.3.0" />
+    <PackageReference Include="Lupira.Depz" Version="0.2.0" />
+    <PackageReference Include="Lupira.Hosting.Defaults" Version="0.2.0" />
+    <PackageReference Include="Lupira.Hosting.Health" Version="0.2.0" />
+    <PackageReference Include="Lupira.Hosting.Observability" Version="0.2.0" />
+    <PackageReference Include="Lupira.Hosting.OpenApi" Version="0.2.0" />
+    <PackageReference Include="Lupira.Hosting.Problems" Version="0.4.0" />
+    <PackageReference Include="Lupira.Postgres.Health" Version="0.2.0" />
 
     <!-- Host composes Marten (store + sessions) and owns the cross-context Scryfall sync (Cronos schedule). -->
-    <PackageReference Include="Marten" Version="9.40.0" />
+    <PackageReference Include="Marten" Version="9.64.0" />
     <PackageReference Include="Cronos" Version="0.13.0" />
 
     <!-- EF Core tooling resolves the DbContext (in Catalog) through this startup project, so the
          design package must be referenced here too (dotnet ef with this as the startup project). -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.9">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>

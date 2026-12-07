@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 # Copy Directory.Build.props (shared props + analyzers) and every csproj before restore so the
 # host's `dotnet restore` resolves the four context libraries it references transitively.
@@ -14,7 +14,7 @@ COPY .editorconfig ./
 COPY src/ src/
 RUN dotnet publish src/LupiraMtgApi/LupiraMtgApi.csproj -c Release -o /out --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 # libfontconfig1 is required by SkiaSharp.NativeAssets.Linux (pulled in transitively via the
 # Recognition context) — without it the SkiaSharp native init (SKImageInfo cctor) throws
 # DllNotFoundException on the first icon rasterize, breaking the set-symbol pipeline.

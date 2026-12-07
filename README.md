@@ -23,7 +23,7 @@ there).
 
 | Area | Choice |
 |---|---|
-| Runtime | .NET 10 minimal API (`net10.0`), thin endpoints → handlers |
+| Runtime | .NET 11 minimal API (`net11.0`), thin endpoints → handlers |
 | Reference data | EF Core 10 + Npgsql 10 (Scryfall catalog) |
 | User state | [Marten](https://martendb.com) 9.8 document store on Postgres |
 | Image / hashing | SkiaSharp 3.119, SixLabors.ImageSharp 3.1, CoenM.ImageHash, Svg.Skia 5.1 |
@@ -87,7 +87,7 @@ client into the **Authorize** dialog.
 
 **Prerequisites**
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - PostgreSQL reachable from your machine, with the `pg_trgm` extension available
   (`CREATE EXTENSION IF NOT EXISTS pg_trgm;` — used for fuzzy name/type/text search).
 - *Optional, only for the full scan path:* an S3-compatible object store (for card art) and an OCR
